@@ -1,6 +1,6 @@
 import {
-  advance, applyCommand, findItem, newEstablishment, newLive, parseSave, placementError, reconcile,
-  type Command, type CommandError, type Establishment, type Live, type Rotation, type SimEvent,
+  cents, formatMoney, advance, applyCommand, findItem, newEstablishment, newLive, parseSave, placementError, reconcile,
+  DAY_MS, type Command, type CommandError, type Establishment, type Live, type Rotation, type SimEvent,
 } from '@cafe-empire/core'
 
 // Previews (/pr-N/) e a versão estável dividem a mesma origem: o caminho separa os saves.
@@ -12,11 +12,15 @@ export type Mode =
   | { kind: 'selected'; id: number }
   | { kind: 'moving'; id: number; rot: Rotation }
 
+export type VisualEvent = Extract<SimEvent, { x: number }>
+
 export interface Snapshot {
   est: Establishment
   mode: Mode
   speed: number
   message: string
+  /** Progresso do dia atual, de 0 a 99. */
+  dayPct: number
 }
 
 const MESSAGES: Record<CommandError, string> = {
@@ -25,7 +29,11 @@ const MESSAGES: Record<CommandError, string> = {
   ocupado: 'Esse espaço já está ocupado.',
   porta: 'A entrada precisa ficar livre.',
   'sem-dinheiro': 'Dinheiro insuficiente.',
-  'nao-encontrado': 'Móvel não encontrado.',
+  'nao-encontrado': 'Item não encontrado.',
+  'estoque-cheio': 'O estoque não comporta mais disso.',
+  'equipe-cheia': 'A equipe já está completa.',
+  'preco-invalido': 'Preço fora da faixa permitida (50% a 200%).',
+  'quantidade-invalida': 'Quantidade inválida.',
 }
 
 function load(): Establishment {
@@ -51,8 +59,8 @@ function persist(est: Establishment) {
 /** Liga o núcleo à interface (React) e ao desenho (Phaser). Não contém regras. */
 export class Controller {
   live: Live = newLive(Math.floor(Math.random() * 0xffffffff))
-  events: SimEvent[] = []
-  private snap: Snapshot = { est: load(), mode: { kind: 'idle' }, speed: 1, message: '' }
+  events: VisualEvent[] = []
+  private snap: Snapshot = { est: load(), mode: { kind: 'idle' }, speed: 1, message: '', dayPct: 0 }
   private listeners = new Set<() => void>()
 
   subscribe = (fn: () => void) => {
@@ -70,8 +78,18 @@ export class Controller {
   tick(deltaMs: number) {
     // Limita saltos grandes (aba em segundo plano). Progresso offline chega com o servidor.
     const { state, events } = advance(this.snap.est, this.live, Math.min(deltaMs, 250) * this.snap.speed)
-    this.events.push(...events)
-    if (state !== this.snap.est) this.set({ est: state })
+    let message = ''
+    for (const e of events) {
+      if (e.kind === 'paid' || e.kind === 'gave-up') this.events.push(e)
+      else if (e.kind === 'day-end') {
+        const r = e.report
+        const profit = r.revenue - r.purchases - r.wages
+        message = `Dia ${r.day} encerrado: ${r.served} clientes, lucro ${formatMoney(cents(profit))}.`
+      } else message = `${e.name} pediu demissão: faltou dinheiro para o salário.`
+    }
+    const dayPct = Math.min(99, Math.floor((this.live.dayClock / DAY_MS) * 100))
+    if (state !== this.snap.est || message || dayPct !== this.snap.dayPct)
+      this.set({ est: state, dayPct, ...(message ? { message } : {}) })
   }
 
   private dispatch(cmd: Command): boolean {
@@ -86,6 +104,12 @@ export class Controller {
   }
 
   setSpeed = (speed: number) => this.set({ speed })
+
+  buyStock = (ingredient: string, packs = 1) => void this.dispatch({ kind: 'buyStock', ingredient, packs })
+  hire = (offer: string) => void this.dispatch({ kind: 'hire', offer })
+  fire = (id: number) => void this.dispatch({ kind: 'fire', id })
+  setProduct = (product: string, patch: { on?: boolean; price?: number }) =>
+    void this.dispatch({ kind: 'setProduct', product, ...patch })
   choose = (type: string) => this.set({ mode: { kind: 'placing', type, rot: 0 }, message: '' })
   cancel = () => this.set({ mode: { kind: 'idle' }, message: '' })
 

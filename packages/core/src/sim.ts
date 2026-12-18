@@ -2,7 +2,9 @@ import { findItem } from './catalog'
 import { cellsOf } from './commands'
 import { cents, type Cents } from './money'
 import { blockedCells, findPath, type Cell } from './path'
-import { DOOR, type Establishment, type Furniture } from './state'
+import { findProduct, PRODUCTS, type Product } from './products'
+import { findOffer } from './staff'
+import { DOOR, emptyDay, type DayReport, type Establishment, type Furniture } from './state'
 
 export type Phase = 'arriving' | 'waiting' | 'drinking' | 'leaving'
 
@@ -15,10 +17,13 @@ export interface Customer {
   y: number
   path: Cell[]
   seatId: number | null
+  product: string
   /** Milissegundos restantes na fase atual (espera: paciência; consumo: tempo à mesa). */
   timer: number
-  /** Preparo restante do café. */
+  /** Preparo restante. */
   brew: number
+  /** Já começou a ser preparado (ingredientes consumidos). */
+  started: boolean
   happy: boolean
 }
 
@@ -29,22 +34,25 @@ export interface Live {
   spawnIn: number
   /** Resto de tempo ainda não simulado (passo fixo). */
   carry: number
+  /** Tempo decorrido no dia atual. Não é salvo: um dia incompleto recomeça ao carregar. */
+  dayClock: number
 }
 
 export type SimEvent =
   | { kind: 'paid'; amount: Cents; x: number; y: number }
   | { kind: 'gave-up'; x: number; y: number }
+  | { kind: 'day-end'; report: DayReport }
+  | { kind: 'quit'; name: string }
 
 export const STEP_MS = 50
-export const COFFEE_PRICE = cents(1200)
-export const BREW_MS = 4000
+export const DAY_MS = 180_000
 export const DRINK_MS = 7000
 export const PATIENCE_MS = 30000
 const SPEED = 2.2 // células por segundo
 const MAX_CUSTOMERS = 24
 
 export function newLive(seed = 1): Live {
-  return { customers: [], rng: seed >>> 0 || 1, nextCustomer: 1, spawnIn: 800, carry: 0 }
+  return { customers: [], rng: seed >>> 0 || 1, nextCustomer: 1, spawnIn: 800, carry: 0, dayClock: 0 }
 }
 
 function random(live: Live): number {
@@ -54,6 +62,18 @@ function random(live: Live): number {
   x ^= x << 5
   live.rng = x >>> 0
   return live.rng / 0x100000000
+}
+
+const count = (est: Establishment, role: string) => est.furniture.filter((f) => findItem(f.type)?.role === role).length
+const hasCounter = (est: Establishment) => count(est, 'counter') > 0
+
+/** Máquinas utilizáveis (exigem ao menos um balcão). */
+export function machines(est: Establishment): number {
+  return hasCounter(est) ? count(est, 'machine') : 0
+}
+
+export function displays(est: Establishment): number {
+  return hasCounter(est) ? count(est, 'display') : 0
 }
 
 function isUsableSeat(est: Establishment, f: Furniture): boolean {
@@ -76,13 +96,46 @@ export function tipPercent(est: Establishment): number {
   return Math.min(p, 40)
 }
 
-export function priceFor(est: Establishment): Cents {
-  return cents(Math.round((COFFEE_PRICE * (100 + tipPercent(est))) / 100))
+/** Preço pago por um produto, incluindo a gorjeta da decoração. */
+export function priceFor(est: Establishment, productId: string): Cents {
+  const price = est.menu[productId]?.price ?? 0
+  return cents(Math.round((price * (100 + tipPercent(est))) / 100))
 }
 
-export function machines(est: Establishment): number {
-  if (!est.furniture.some((f) => findItem(f.type)?.role === 'counter')) return 0
-  return est.furniture.filter((f) => findItem(f.type)?.role === 'machine').length
+export type ProductStatus = 'ok' | 'desligado' | 'sem-equipamento' | 'sem-equipe' | 'sem-estoque'
+
+const roleOf = (offerId: string) => findOffer(offerId)?.role ?? 'atendente'
+const hasStock = (stock: Readonly<Record<string, number>>, p: Product) =>
+  Object.entries(p.ingredients).every(([id, qty]) => (stock[id] ?? 0) >= qty)
+
+export function productStatus(est: Establishment, p: Product): ProductStatus {
+  if (!est.menu[p.id]?.on) return 'desligado'
+  const equipment = p.equipment === 'machine' ? machines(est) : displays(est)
+  if (equipment === 0) return 'sem-equipamento'
+  const staffOk = p.staff === 'barista' ? est.employees.some((e) => roleOf(e.offer) === 'barista') : est.employees.length > 0
+  if (!staffOk) return 'sem-equipe'
+  if (!hasStock(est.stock, p)) return 'sem-estoque'
+  return 'ok'
+}
+
+/** Células livres ao lado de balcões, máquinas e vitrines, onde a equipe fica (só visual). */
+export function staffSpots(est: Establishment): Cell[] {
+  const blocked = blockedCells(est.furniture)
+  const seen = new Set<number>()
+  const out: Cell[] = []
+  for (const f of est.furniture) {
+    const role = findItem(f.type)?.role
+    if (role !== 'counter' && role !== 'machine' && role !== 'display') continue
+    for (const c of cellsOf(f))
+      for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]] as const) {
+        const x = c.x + dx, y = c.y + dy
+        const key = y * 100 + x
+        if (x < 0 || y < 0 || x >= 12 || y >= 12 || seen.has(key) || blocked.has(y * 12 + x) || (x === DOOR.x && y === DOOR.y)) continue
+        seen.add(key)
+        out.push({ x, y })
+      }
+  }
+  return out.sort((a, b) => a.y - b.y || a.x - b.x)
 }
 
 function cellOf(c: Customer): Cell {
@@ -131,8 +184,22 @@ function walk(c: Customer, dt: number) {
   }
 }
 
-function trySpawn(est: Establishment, live: Live) {
-  if (live.customers.length >= MAX_CUSTOMERS || machines(est) === 0) return
+const addToday = (est: Establishment, patch: Partial<Record<keyof Establishment['today'], number>>): Establishment => ({
+  ...est,
+  today: Object.fromEntries(
+    Object.entries(est.today).map(([k, v]) => [k, v + (patch[k as keyof typeof patch] ?? 0)]),
+  ) as Establishment['today'],
+})
+
+function trySpawn(est: Establishment, live: Live): Establishment {
+  // Sorteios sempre na mesma ordem, para a simulação ser reproduzível.
+  const maxMul = 0.9 + random(live) * 0.8
+  if (live.customers.length >= MAX_CUSTOMERS) return est
+  const sellable = PRODUCTS.filter((p) => productStatus(est, p) === 'ok')
+  if (!sellable.length) return est
+  const affordable = sellable.filter((p) => (est.menu[p.id]?.price ?? 0) <= p.basePrice * maxMul)
+  if (!affordable.length) return addToday(est, { lost: 1 })
+
   const taken = new Set(live.customers.map((c) => c.seatId))
   const free = usableSeats(est).filter((s) => !taken.has(s.id))
   const blocked = blockedCells(est.furniture)
@@ -140,11 +207,65 @@ function trySpawn(est: Establishment, live: Live) {
     const [seat] = free.splice(Math.floor(random(live) * free.length), 1)
     const path = findPath(blocked, DOOR, seat!)
     if (!path) continue
+    let pick = random(live) * affordable.reduce((s, p) => s + p.popularity, 0)
+    const product = affordable.find((p) => (pick -= p.popularity) < 0) ?? affordable[0]!
     live.customers.push({
       id: live.nextCustomer++, look: Math.floor(random(live) * 1000), phase: 'arriving',
-      x: DOOR.x, y: DOOR.y, path, seatId: seat!.id, timer: 0, brew: BREW_MS, happy: true,
+      x: DOOR.x, y: DOOR.y, path, seatId: seat!.id, product: product.id, timer: 0,
+      brew: product.brewMs, started: false, happy: true,
     })
-    return
+    return est
+  }
+  return est
+}
+
+/** Distribui equipe e equipamentos entre os clientes que aguardam, por ordem de chegada. */
+function work(est: Establishment, live: Live): Establishment {
+  const waiting = live.customers
+    .filter((c) => c.phase === 'waiting')
+    .sort((a, b) => Number(b.started) - Number(a.started) || a.id - b.id)
+  if (!waiting.length) return est
+  const staff = est.employees
+    .map((e) => ({ role: roleOf(e.offer), speed: findOffer(e.offer)?.speed ?? 1, used: false }))
+    .sort((a, b) => b.speed - a.speed)
+  let machinesLeft = machines(est)
+  let displayLeft = displays(est) * 2
+  let stock = est.stock
+  for (const c of waiting) {
+    const p = findProduct(c.product)
+    if (!p || (p.equipment === 'machine' ? machinesLeft : displayLeft) <= 0) continue
+    const s = p.staff === 'barista'
+      ? staff.find((x) => !x.used && x.role === 'barista')
+      : (staff.find((x) => !x.used && x.role === 'atendente') ?? staff.find((x) => !x.used))
+    if (!s) continue
+    if (!c.started) {
+      if (!hasStock(stock, p)) continue
+      stock = { ...stock }
+      for (const [id, qty] of Object.entries(p.ingredients)) stock[id] = (stock[id] ?? 0) - qty
+      c.started = true
+    }
+    s.used = true
+    if (p.equipment === 'machine') machinesLeft--
+    else displayLeft--
+    c.brew -= STEP_MS * s.speed
+  }
+  return stock === est.stock ? est : { ...est, stock }
+}
+
+function endDay(est: Establishment, events: SimEvent[]): Establishment {
+  let money: number = est.money
+  let wages = 0
+  const employees = []
+  for (const e of est.employees) {
+    const wage = findOffer(e.offer)?.wage ?? 0
+    if (money >= wage) { money -= wage; wages += wage; employees.push(e) }
+    else events.push({ kind: 'quit', name: e.name })
+  }
+  const report: DayReport = { day: est.day, ...est.today, wages: est.today.wages + wages }
+  events.push({ kind: 'day-end', report })
+  return {
+    ...est, money: cents(money), employees, day: est.day + 1, today: emptyDay(),
+    history: [...est.history, report].slice(-7),
   }
 }
 
@@ -152,11 +273,11 @@ function step(est: Establishment, live: Live, events: SimEvent[]): Establishment
   const dt = STEP_MS
   live.spawnIn -= dt
   if (live.spawnIn <= 0) {
-    trySpawn(est, live)
+    est = trySpawn(est, live)
     live.spawnIn = 2200 + random(live) * 2600
   }
+  est = work(est, live)
 
-  let brewing = machines(est)
   const done = new Set<number>()
   for (const c of live.customers) {
     switch (c.phase) {
@@ -165,20 +286,19 @@ function step(est: Establishment, live: Live, events: SimEvent[]): Establishment
         if (!c.path.length) { c.phase = 'waiting'; c.timer = PATIENCE_MS }
         break
       case 'waiting':
-        // Fila por ordem de chegada: os primeiros ocupam as máquinas livres.
-        if (brewing > 0) { brewing--; c.brew -= dt }
         c.timer -= dt
         if (c.brew <= 0) { c.phase = 'drinking'; c.timer = DRINK_MS }
         else if (c.timer <= 0) {
           events.push({ kind: 'gave-up', x: c.x, y: c.y })
+          est = addToday(est, { lost: 1 })
           leave(c, blockedCells(est.furniture), false)
         }
         break
       case 'drinking':
         c.timer -= dt
         if (c.timer <= 0) {
-          const amount = priceFor(est)
-          est = { ...est, money: cents(est.money + amount), served: est.served + 1 }
+          const amount = priceFor(est, c.product)
+          est = addToday({ ...est, money: cents(est.money + amount), served: est.served + 1 }, { revenue: amount, served: 1 })
           events.push({ kind: 'paid', amount, x: c.x, y: c.y })
           leave(c, blockedCells(est.furniture), true)
         }
@@ -190,6 +310,12 @@ function step(est: Establishment, live: Live, events: SimEvent[]): Establishment
     }
   }
   if (done.size) live.customers = live.customers.filter((c) => !done.has(c.id))
+
+  live.dayClock += dt
+  if (live.dayClock >= DAY_MS) {
+    live.dayClock -= DAY_MS
+    est = endDay(est, events)
+  }
   return est
 }
 

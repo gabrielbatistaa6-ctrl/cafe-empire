@@ -1,7 +1,7 @@
 import { cents, type Cents } from './money'
 
 export type Category = 'mesas' | 'assentos' | 'producao' | 'decoracao'
-export type Role = 'table' | 'seat' | 'counter' | 'machine' | 'decor'
+export type Role = 'table' | 'seat' | 'counter' | 'machine' | 'display' | 'decor'
 
 export interface ItemDef {
   id: string
@@ -25,6 +25,7 @@ export const CATALOG: readonly ItemDef[] = [
   item({ id: 'armchair', name: 'Poltrona', category: 'assentos', role: 'seat', price: 11000, w: 1, h: 1, rotatable: true, description: 'Assento confortável. Ao lado de uma mesa.' }),
   item({ id: 'counter', name: 'Balcão', category: 'producao', role: 'counter', price: 12000, w: 1, h: 1, rotatable: true, description: 'É preciso ter ao menos um para atender.' }),
   item({ id: 'espresso', name: 'Máquina de café', category: 'producao', role: 'machine', price: 35000, w: 1, h: 1, rotatable: true, description: 'Cada máquina prepara um café por vez.' }),
+  item({ id: 'display', name: 'Vitrine de bolos', category: 'producao', role: 'display', price: 20000, w: 1, h: 1, rotatable: true, description: 'Necessária para vender bolos.' }),
   item({ id: 'plant', name: 'Planta', category: 'decoracao', role: 'decor', price: 3000, w: 1, h: 1, rotatable: false, description: '+2% de gorjeta.' }),
   item({ id: 'lamp', name: 'Luminária', category: 'decoracao', role: 'decor', price: 5500, w: 1, h: 1, rotatable: false, description: '+2% de gorjeta.' }),
   item({ id: 'shelf', name: 'Estante', category: 'decoracao', role: 'decor', price: 7500, w: 1, h: 1, rotatable: true, description: '+2% de gorjeta.' }),

@@ -1,5 +1,7 @@
 export * from './money'
 export * from './catalog'
+export * from './products'
+export * from './staff'
 export * from './state'
 export * from './commands'
 export * from './path'

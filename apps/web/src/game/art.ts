@@ -105,6 +105,14 @@ export function drawFurniture(g: G, type: string, x: number, y: number, rot: Rot
       ])
       break
     }
+    case 'display': {
+      parts(g, x, y, rot, [
+        [0.04, 0.1, 0.96, 0.9, 0, 30, 0x7b4a2b], [0, 0.04, 1, 0.96, 30, 35, 0xf0dfc4],
+        [0.14, 0.2, 0.4, 0.5, 35, 46, 0xe8a3b5], [0.54, 0.2, 0.84, 0.5, 35, 48, 0xb9743f],
+        [0.3, 0.58, 0.58, 0.84, 35, 44, 0xf3e1a0], [0.7, 0.62, 0.9, 0.86, 35, 42, 0xc8453c],
+      ])
+      break
+    }
     case 'plant': {
       disc(g, cx, cy, 0, 0.32, 0x000000, 0.18)
       box(g, cx - 0.19, cy - 0.19, cx + 0.19, cy + 0.19, 0, 20, 0xc96f4a)
@@ -140,7 +148,7 @@ const SHIRTS = [0xe4572e, 0x3d5a80, 0x76b041, 0xf2b84b, 0x9b5de5, 0x2a9d8f, 0xd1
 const SKINS = [0xf5cba7, 0xe0a87e, 0xc68642, 0x8d5524]
 const HAIRS = [0x2b1b12, 0x5a3825, 0xb07d3c, 0x1b1b1f, 0xa33b20]
 
-export function drawPerson(g: G, look: number, seated: boolean, walking: boolean, time: number) {
+export function drawPerson(g: G, look: number, seated: boolean, walking: boolean, time: number, staff = false) {
   const shirt = SHIRTS[look % SHIRTS.length]!, skin = SKINS[(look >> 3) % SKINS.length]!, hair = HAIRS[(look >> 5) % HAIRS.length]!
   const swing = walking ? Math.sin(time / 90 + look) : 0
   const lift = seated ? 17 : 12 + Math.abs(swing) * 2
@@ -151,7 +159,8 @@ export function drawPerson(g: G, look: number, seated: boolean, walking: boolean
     g.fillRoundedRect(-8, -15 + Math.max(0, swing) * -4, 6, 15, 3)
     g.fillRoundedRect(2, -15 + Math.min(0, swing) * 4, 6, 15, 3)
   }
-  g.fillStyle(shirt); g.fillRoundedRect(-12, -lift - 25, 24, 28, 10)
+  g.fillStyle(staff ? 0x4a3a33 : shirt); g.fillRoundedRect(-12, -lift - 25, 24, 28, 10)
+  if (staff) { g.fillStyle(0xfdf8ee); g.fillRoundedRect(-9, -lift - 16, 18, 19, 6) }
   g.fillStyle(skin)
   g.fillCircle(-13, -lift - 9 + swing * 3, 4.5); g.fillCircle(13, -lift - 9 - swing * 3, 4.5)
   g.fillCircle(0, -lift - 36, 15)

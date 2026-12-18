@@ -1,8 +1,11 @@
 import {
-  CATALOG, blockedCells, DOOR, findItem, findPath, formatMoney, machines, priceFor, refundFor, tipPercent, usableSeats, type Category,
+  CATALOG, blockedCells, DOOR, findItem, findPath, formatMoney, machines, PRODUCTS, productStatus, refundFor,
+  tipPercent, usableSeats, type Category,
 } from '@cafe-empire/core'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { controller } from './controller'
+
+const Manage = lazy(() => import('./Manage').then((m) => ({ default: m.Manage })))
 
 const TABS: { id: Category; label: string }[] = [
   { id: 'mesas', label: 'Mesas' },
@@ -12,8 +15,8 @@ const TABS: { id: Category; label: string }[] = [
 ]
 
 export function Hud({ onExit }: { onExit: () => void }) {
-  const { est, mode, speed, message } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
-  const [shop, setShop] = useState(false)
+  const { est, mode, speed, message, dayPct } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const [open, setOpen] = useState<null | 'shop' | 'manage'>(null)
   const [tab, setTab] = useState<Category>('mesas')
   const [confirmReset, setConfirmReset] = useState(false)
 
@@ -25,6 +28,7 @@ export function Hud({ onExit }: { onExit: () => void }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  useEffect(() => { if (mode.kind !== 'idle') setOpen(null) }, [mode.kind])
 
   const selected = mode.kind === 'selected' ? est.furniture.find((f) => f.id === mode.id) : undefined
   const selectedDef = selected && findItem(selected.type)
@@ -32,11 +36,17 @@ export function Hud({ onExit }: { onExit: () => void }) {
   const seats = seatList.length
   const blocked = blockedCells(est.furniture)
   const unreachable = seats > 0 && !seatList.some((s) => findPath(blocked, DOOR, s))
-  useEffect(() => { if (mode.kind !== 'idle') setShop(false) }, [mode.kind])
+  const statuses = PRODUCTS.map((p) => productStatus(est, p))
+  const anySelling = statuses.includes('ok')
+  const sellingHint = anySelling ? ''
+    : statuses.includes('sem-equipe') ? 'Ninguém para preparar os pedidos: contrate alguém em Gestão → Equipe.'
+    : statuses.includes('sem-estoque') ? 'Faltam ingredientes: compre em Gestão → Estoque.'
+    : statuses.includes('sem-equipamento') ? 'Você precisa de um balcão e de uma máquina de café para atender.'
+    : 'Nenhum produto está ligado no cardápio.'
   const hint = message
     || (mode.kind === 'placing' ? `Clique no salão para colocar: ${findItem(mode.type)?.name}` : '')
     || (mode.kind === 'moving' ? 'Clique no novo lugar.' : '')
-    || (machines(est) === 0 ? 'Você precisa de um balcão e de uma máquina de café para atender.' : '')
+    || sellingHint
     || (unreachable ? 'Nenhum assento está acessível pela entrada. Abra caminho.' : '')
     || (seats === 0 ? 'Coloque uma cadeira ao lado de uma mesa para receber clientes.' : '')
 
@@ -55,17 +65,18 @@ export function Hud({ onExit }: { onExit: () => void }) {
       </header>
 
       <aside className="stats">
+        <span>Dia <b data-testid="day">{est.day}</b> <i className="bar" aria-hidden="true"><i style={{ width: `${dayPct}%` }} /></i></span>
         <span>Assentos <b data-testid="seats">{seats}</b></span>
         <span>Máquinas <b>{machines(est)}</b></span>
+        <span>Equipe <b data-testid="staff">{est.employees.length}</b></span>
         <span>Atendidos <b data-testid="served">{est.served}</b></span>
-        <span>Café <b>{formatMoney(priceFor(est))}</b></span>
-        {tipPercent(est) > 0 && <small>inclui {tipPercent(est)}% de gorjeta</small>}
+        {tipPercent(est) > 0 && <small>decoração: +{tipPercent(est)}% de gorjeta</small>}
       </aside>
 
       {hint && <p className="hint" role="status">{hint}</p>}
 
       <footer className="dock">
-        {shop && (
+        {open === 'shop' && (
           <div className="shop">
             <nav>
               {TABS.map((t) => (
@@ -75,7 +86,7 @@ export function Hud({ onExit }: { onExit: () => void }) {
             <div className="items">
               {CATALOG.filter((i) => i.category === tab).map((i) => (
                 <button key={i.id} className="item" data-testid={`buy-${i.id}`} disabled={est.money < i.price}
-                  onClick={() => { controller.choose(i.id); setShop(false) }}>
+                  onClick={() => { controller.choose(i.id); setOpen(null) }}>
                   <b>{i.name}</b>
                   <small>{i.description}</small>
                   <span>{formatMoney(i.price)}</span>
@@ -83,6 +94,9 @@ export function Hud({ onExit }: { onExit: () => void }) {
               ))}
             </div>
           </div>
+        )}
+        {open === 'manage' && (
+          <Suspense fallback={null}><Manage /></Suspense>
         )}
         <div className="actions">
           {mode.kind === 'placing' || mode.kind === 'moving' ? (
@@ -100,7 +114,8 @@ export function Hud({ onExit }: { onExit: () => void }) {
             </>
           ) : (
             <>
-              <button className="primary" onClick={() => setShop(!shop)}>{shop ? 'Fechar loja' : 'Loja'}</button>
+              <button className="primary" onClick={() => setOpen(open === 'shop' ? null : 'shop')}>{open === 'shop' ? 'Fechar loja' : 'Loja'}</button>
+              <button className="primary" onClick={() => setOpen(open === 'manage' ? null : 'manage')}>{open === 'manage' ? 'Fechar gestão' : 'Gestão'}</button>
               {confirmReset ? (
                 <>
                   <span className="name">Apagar sua cafeteria e começar de novo?</span>
