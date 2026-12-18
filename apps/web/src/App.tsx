@@ -1,7 +1,7 @@
-import { cents, formatMoney } from '@cafe-empire/core'
 import { lazy, Suspense, useState } from 'react'
 
 const GameView = lazy(() => import('./game/GameView'))
+const Hud = lazy(() => import('./game/Hud').then((m) => ({ default: m.Hud })))
 
 function Logo() {
   return (
@@ -25,14 +25,10 @@ export function App() {
   if (playing) {
     return (
       <main className="game">
-        <header className="hud">
-          <button className="ghost" onClick={() => setPlaying(false)}>Voltar</button>
-          <span className="money" data-testid="money">{formatMoney(cents(0))}</span>
-        </header>
         <Suspense fallback={<p className="note">Carregando…</p>}>
           <GameView />
+          <Hud onExit={() => setPlaying(false)} />
         </Suspense>
-        <p className="note">Terreno de teste. O salão da cafeteria chega na etapa E1.</p>
       </main>
     )
   }
@@ -43,7 +39,7 @@ export function App() {
       <h1>Café Empire</h1>
       <p>De uma xícara a um império.</p>
       <button className="play" onClick={() => setPlaying(true)}>Jogar</button>
-      <small>Versão em desenvolvimento · E0 Fundação</small>
+      <small>Versão em desenvolvimento · primeira versão jogável</small>
     </main>
   )
 }
