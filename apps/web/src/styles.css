@@ -89,3 +89,23 @@ small { margin-top: 24px; color: #9d7a5c; }
   .hud { flex-wrap: wrap; gap: 8px; }
   .stats { top: 112px; }
 }
+.bar { display: inline-block; vertical-align: middle; width: 54px; height: 6px; margin-left: 4px; border-radius: 3px; background: #5c3824; overflow: hidden; }
+.bar i { display: block; height: 100%; background: #e8a75d; }
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: 14px; background: #3a2116; border: 1px solid #5c3824; }
+.row > div:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.row small, .tip, .sub { margin: 0; font-size: 12px; color: #c9a27d; }
+.sub { font-size: 14px; color: #f8ead3; margin-top: 4px; }
+.row small.good { color: #8fd18f; }
+.row small.bad { color: #f0a08a; }
+.ctl { display: flex; align-items: center; gap: 6px; }
+.ctl button { padding: 7px 12px; border-radius: 999px; border: 1px solid #7a4e31; background: #2b1710; color: #f8ead3; }
+.ctl button:disabled { opacity: .4; cursor: not-allowed; }
+.ctl button[aria-pressed='true'] { background: #e8a75d; color: #2b1710; font-weight: 700; }
+.ctl .price { min-width: 72px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.report { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.report th, .report td { padding: 6px 8px; text-align: right; border-bottom: 1px solid #4a2c1d; }
+.report th:first-child, .report td:first-child { text-align: left; }
+.report th { color: #c9a27d; font-weight: 600; }
+.report .today td { color: #e8a75d; }
+.report .empty { text-align: center; color: #c9a27d; }

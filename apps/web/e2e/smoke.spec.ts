@@ -78,3 +78,46 @@ test('recomeçar restaura a cafeteria inicial', async ({ page }) => {
   await page.getByRole('button', { name: 'Sim, recomeçar' }).click()
   await expect(money(page)).toHaveText('$ 600,00')
 })
+
+const manage = (page: Page, tab: string) =>
+  page.getByRole('button', { name: 'Gestão' }).click().then(() => page.getByTestId('manage').getByRole('button', { name: tab, exact: true }).click())
+
+test('comprar estoque desconta o saldo e soma ao estoque', async ({ page }) => {
+  await manage(page, 'Estoque')
+  await expect(page.getByTestId('stock-grain')).toContainText('20 em estoque')
+  await page.getByTestId('buy-stock-grain').click()
+  await expect(page.getByTestId('stock-grain')).toContainText('40 em estoque')
+  await expect(money(page)).toHaveText('$ 580,00')
+})
+
+test('sem barista ninguém é atendido; contratar volta a vender', async ({ page }) => {
+  test.setTimeout(90_000)
+  await manage(page, 'Equipe')
+  await page.getByRole('button', { name: 'Demitir' }).click()
+  await expect(page.getByTestId('staff')).toHaveText('0')
+  await expect(page.getByRole('status')).toContainText('contrate alguém')
+  await page.getByRole('button', { name: '3x' }).click()
+  await page.waitForTimeout(15_000)
+  await expect(page.getByTestId('served')).toHaveText('0')
+  await page.getByTestId('hire-barista-1').click()
+  await expect(page.getByTestId('staff')).toHaveText('1')
+  await expect(page.getByTestId('served')).not.toHaveText('0', { timeout: 60_000 })
+})
+
+test('preço do cardápio muda dentro da faixa e é recusado fora dela', async ({ page }) => {
+  await manage(page, 'Cardápio')
+  await expect(page.getByTestId('price-espresso')).toHaveText('$ 12,00')
+  await page.getByRole('button', { name: 'Subir preço de Café expresso' }).click()
+  await expect(page.getByTestId('price-espresso')).toHaveText('$ 13,00')
+  for (let i = 0; i < 20; i++) await page.getByRole('button', { name: 'Subir preço de Café expresso' }).click()
+  await expect(page.getByTestId('price-espresso')).toHaveText('$ 24,00')
+  await expect(page.getByRole('status')).toContainText('Preço fora da faixa')
+})
+
+test('o dia fecha e o relatório aparece', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.getByRole('button', { name: '3x' }).click()
+  await expect(page.getByTestId('day')).toHaveText('2', { timeout: 100_000 })
+  await manage(page, 'Relatório')
+  await expect(page.getByTestId('report').locator('tbody tr')).toHaveCount(2)
+})

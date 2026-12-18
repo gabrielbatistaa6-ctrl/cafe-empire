@@ -1,4 +1,4 @@
-import { cellsOf, DOOR, findItem, formatMoney, GRID, type Customer, type Furniture } from '@cafe-empire/core'
+import { cellsOf, DOOR, findItem, formatMoney, GRID, staffSpots, type Customer, type Furniture } from '@cafe-empire/core'
 import Phaser from 'phaser'
 import { box, drawFurniture, drawPerson, iso, shade, TH } from './art'
 import { controller, type Snapshot } from './controller'
@@ -10,6 +10,9 @@ interface Actor { body: Phaser.GameObjects.Graphics; icon: Phaser.GameObjects.Te
 export class CafeScene extends Phaser.Scene {
   private furniture = new Map<number, Phaser.GameObjects.Graphics>()
   private drawnFor: readonly Furniture[] | null = null
+  private drawnStaff: unknown = null
+  private drawnStaffFurniture: unknown = null
+  private staffGfx: Phaser.GameObjects.Graphics[] = []
   private drawnSelection: number | null = null
   private actors = new Map<number, Actor>()
   private overlay!: Phaser.GameObjects.Graphics
@@ -26,6 +29,9 @@ export class CafeScene extends Phaser.Scene {
     this.furniture.clear()
     this.actors.clear()
     this.drawnFor = null
+    this.drawnStaff = null
+    this.drawnStaffFurniture = null
+    this.staffGfx = []
     this.drawRoom()
     this.overlay = this.add.graphics().setDepth(-1)
     this.ghost = this.add.graphics().setDepth(10000).setAlpha(0.7)
@@ -122,6 +128,7 @@ export class CafeScene extends Phaser.Scene {
     controller.tick(delta)
     const snap = controller.getSnapshot()
     this.syncFurniture(snap)
+    this.syncStaff(snap)
     this.syncActors(snap, time)
     this.drawEditing(snap)
     for (const e of controller.events.splice(0)) {
@@ -151,6 +158,21 @@ export class CafeScene extends Phaser.Scene {
       g.setAlpha(f.id === hidden ? 0.25 : 1)
       this.furniture.set(f.id, g)
     }
+  }
+
+  /** A equipe fica atrás do balcão. Só desenho: não ocupa célula nem bloqueia caminho. */
+  private syncStaff(snap: Snapshot) {
+    if (snap.est.employees === this.drawnStaff && snap.est.furniture === this.drawnStaffFurniture) return
+    this.drawnStaff = snap.est.employees
+    this.drawnStaffFurniture = snap.est.furniture
+    this.staffGfx.forEach((g) => g.destroy())
+    const spots = staffSpots(snap.est)
+    this.staffGfx = snap.est.employees.slice(0, spots.length).map((e, i) => {
+      const g = this.add.graphics()
+      drawPerson(g, e.id * 37, false, false, 0, true)
+      const p = iso(spots[i]!.x + 0.5, spots[i]!.y + 0.5)
+      return g.setPosition(p.x, p.y).setDepth((spots[i]!.x + spots[i]!.y) * 10 + 5)
+    })
   }
 
   private syncActors(snap: Snapshot, time: number) {
